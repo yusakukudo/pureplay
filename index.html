@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PurePlay — Minimal YouTube Player</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#071017">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="data:," />
+
+<style>
+:root{
+  --bg:#071017;
+  --panel:#0b1720;
+  --muted:#9aa6b2;
+  --accent:#1e88e5;
+  --glass: rgba(255,255,255,0.03);
+}
+html,body{height:100%;margin:0;background:var(--bg);color:#e6eef6;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+.app{height:100%;display:flex;flex-direction:column}
+.header{
+  padding:16px 20px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:14px;
+  background:linear-gradient(180deg, rgba(255,255,255,0.03), transparent);
+  border-bottom:1px solid rgba(255,255,255,0.04);
+}
+.titleBar{
+  font-size:26px;
+  font-weight:700;
+  letter-spacing:0.5px;
+  text-align:center;
+  color:#fff;
+}
+.inputRow{
+  width:100%;
+  max-width:750px;
+  display:flex;
+  gap:10px;
+}
+.bigInput{
+  flex:1;
+  padding:14px 14px;
+  font-size:16px;
+  border-radius:10px;
+  border:1px solid rgba(255,255,255,0.05);
+  background:#0d1620;
+  color:#fff;
+  outline:none;
+}
+.primaryBtn{
+  padding:14px 20px;
+  font-size:15px;
+  border-radius:10px;
+  border:0;
+  background:var(--accent);
+  color:#fff;
+  font-weight:600;
+  cursor:pointer;
+}
+.miniButtons{
+  display:flex;
+  gap:10px;
+}
+.miniButtons button{
+  padding:8px 12px;
+  border-radius:8px;
+  border:1px solid rgba(255,255,255,0.04);
+  background:transparent;
+  color:var(--muted);
+  cursor:pointer;
+}
+
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:10px}
+.playerWrap{width:100%;max-width:1400px;height:78vh;background:#000;border-radius:10px;overflow:hidden;position:relative;box-shadow:0 6px 30px rgba(0,0,0,0.6)}
+.topbar{
+  position:absolute;left:12px;right:12px;top:12px;display:flex;align-items:center;gap:12px;background:linear-gradient(180deg, rgba(0,0,0,0.35), transparent);padding:8px;border-radius:8px;backdrop-filter: blur(6px);
+}
+.thumb{width:64px;height:40px;background:#222;border-radius:6px;overflow:hidden;flex:0 0 64px}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.meta{flex:1;min-width:0}
+.title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12px;color:var(--muted);margin-top:2px}
+.controls{position:absolute;left:12px;bottom:12px;display:flex;gap:8px}
+.mini-landing{display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--muted)}
+.centerBox{padding:28px;background:transparent;border-radius:8px;text-align:center}
+.buttonsRow{display:flex;gap:8px;justify-content:center;margin-top:12px}
+.spinner{width:38px;height:38px;border-radius:50%;border:4px solid rgba(255,255,255,0.06);border-top-color:var(--accent);animation:spin 1s linear infinite;margin:auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+.help{font-size:13px;color:var(--muted);margin-top:8px}
+.ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted);padding:10px;border-radius:10px;cursor:pointer}
+@media (max-width:720px){
+  .playerWrap{height:56vh;border-radius:6px}
+  .titleBar{font-size:20px}
+  .bigInput{padding:12px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="titleBar">PurePlay</div>
+
+    <div class="inputRow" role="search">
+      <input id="url" class="bigInput" placeholder="Paste a YouTube URL / shorts / ID" type="text" autocomplete="off" />
+      <button id="open" class="primaryBtn">Open</button>
+    </div>
+
+    <div class="miniButtons">
+      <button id="bookmarklet" class="ghost">Bookmarklet</button>
+      <button id="sample" class="ghost">Sample</button>
+      <button id="paste" class="ghost">Paste clipboard</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="mini-landing centerBox">
+      <div style="font-size:20px;font-weight:600">Minimal YouTube player — focus on the video</div>
+      <div class="help">Paste a YouTube link, use the bookmarklet, or click sample. Keyboard: <strong>Space</strong> play/pause · <strong>F</strong> fullscreen · <strong>P</strong> PiP</div>
+      <div class="buttonsRow" style="margin-top:18px">
+        <button id="playNow" class="primaryBtn">Paste & Play</button>
+        <button id="openInNew" class="ghost">Open embed in new tab</button>
+      </div>
+      <div style="margin-top:18px;font-size:12px;color:var(--muted)">Made with ❤ — PurePlay</div>
+    </div>
+  </main>
+</div>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+let player = null;
+let currentVideoId = null;
+const main = document.getElementById('main');
+const urlIn = document.getElementById('url');
+// ---------- Auto-open on Enter (after paste or manual input) ----------
+function openFromInput() {
+  const raw = urlIn.value && urlIn.value.trim();
+  if (!raw) return;
+  const id = extractId(raw);
+  if (!id) {
+    alert('Invalid YouTube URL or ID');
+    return;
+  }
+  createPlayer(id);
+}
+
+// When user presses Enter in the input, open the video
+urlIn.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    openFromInput();
+  }
+});
+
+// Optional: ensure pasted text appears immediately (keeps native paste)
+urlIn.addEventListener('paste', (event) => {
+  // Let the browser paste the text normally, but run after it happens
+  setTimeout(() => {
+    // after paste completes, automatically focus remains and user can press Enter
+    // optionally, uncomment to auto-open immediately when pasted:
+    // openFromInput();
+  }, 10);
+});
+
+// Keep existing open button behavior but call same helper
+
+const openBtn = document.getElementById('open');
+const sampleBtn = document.getElementById('sample');
+const bookmarkletBtn = document.getElementById('bookmarklet');
+const playNowBtn = document.getElementById('playNow');
+const openInNewBtn = document.getElementById('openInNew');
+const pasteBtn = document.getElementById('paste');
+
+function extractId(s){
+  if(!s) return null;
+  s = s.trim();
+  if(/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+  try{
+    if(!s.startsWith('http')) s = 'https://' + s;
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase();
+
+    if(host.includes('youtu.be')) {
+      const segs = u.pathname.split('/').filter(Boolean);
+      return segs.length ? segs[segs.length - 1] : null;
+    }
+
+    if(host.includes('youtube.com') || host.includes('www.youtube.com') || host.includes('m.youtube.com')) {
+      const v = u.searchParams.get('v');
+      if(v) return v;
+
+      const embedMatch = u.pathname.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
+      if(embedMatch) return embedMatch[1];
+
+      const shortsMatch = u.pathname.match(/\/shorts\/([a-zA-Z0-9_-]{11})/);
+      if(shortsMatch) return shortsMatch[1];
+
+      const segs = u.pathname.split('/').filter(Boolean);
+      for(let i = segs.length - 1; i >= 0; --i){
+        if(/^[a-zA-Z0-9_-]{11}$/.test(segs[i])) return segs[i];
+      }
+    }
+  } catch(e){}
+  return null;
+}
+
+function buildEmbedUrl(id){
+  const params = new URLSearchParams({
+    autoplay:'1',
+    rel:'0',
+    modestbranding:'1',
+    playsinline:'1',
+    controls:'1',
+    origin: location.origin
+  });
+  return `https://www.youtube.com/embed/${id}?${params.toString()}`;
+}
+
+function buildPlayerOptions(id){
+  return {
+    height: '100%',
+    width: '100%',
+    videoId: id,
+    playerVars: {
+      autoplay: 1,
+      rel: 0,
+      modestbranding: 1,
+      playsinline: 1,
+      controls: 1,
+      origin: location.origin
+    },
+    events: {
+      onReady: onPlayerReady,
+      onStateChange: onPlayerStateChange,
+      onError: onPlayerError
+    }
+  };
+}
+
+function createPlayer(id){
+  currentVideoId = id;
+  const existing = document.getElementById('playerWrap');
+  if(existing) existing.remove();
+
+  main.innerHTML = `
+    <div class="playerWrap" id="playerWrap">
+      <div class="topbar" id="topbar">
+        <div class="thumb" id="thumb"><img src="" alt=""></div>
+        <div class="meta">
+          <div class="title" id="title">Loading…</div>
+          <div class="sub" id="sub">PurePlay</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button id="shareBtn" class="ghost">Share</button>
+          <button id="closeBtn" class="ghost">Back</button>
+        </div>
+      </div>
+      <div id="yt-player" style="width:100%;height:100%;"></div>
+      <div class="controls">
+        <button id="playPause" class="ghost">Pause</button>
+        <button id="pip" class="ghost">PiP</button>
+        <button id="fs" class="ghost">Fullscreen</button>
+      </div>
+      <div id="loader" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none">
+        <div class="spinner"></div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('closeBtn').onclick = ()=> location.href = location.pathname;
+  document.getElementById('shareBtn').onclick = ()=> {
+    const u = `${location.origin}${location.pathname}?v=${encodeURIComponent(currentVideoId)}`;
+    if(navigator.share) navigator.share({title:'PurePlay', url:u}).catch(()=>prompt('Share URL', u));
+    else prompt('Share URL', u);
+  };
+
+  document.getElementById('playPause').onclick = ()=> togglePlayPause();
+  document.getElementById('pip').onclick = ()=> tryPiP();
+  document.getElementById('fs').onclick = ()=> toggleFullscreen();
+  fetchMetadataAndFill(currentVideoId);
+
+  if(typeof YT !== 'undefined' && YT && YT.Player){
+    player = new YT.Player('yt-player', buildPlayerOptions(id));
+  } else {
+    const iframe = document.createElement('iframe');
+    iframe.src = buildEmbedUrl(id);
+    iframe.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+    iframe.style.width = "100%";
+    iframe.style.height = "100%";
+    iframe.frameBorder = "0";
+    document.getElementById('yt-player').appendChild(iframe);
+    const loader = document.getElementById('loader');
+    if(loader) loader.style.display = 'none';
+  }
+}
+
+function onPlayerReady(e){
+  try { if(e && e.target && typeof e.target.mute === 'function') e.target.mute(); } catch(e){}
+  const loader = document.getElementById('loader');
+  if(loader) loader.style.display = 'none';
+  updatePlayButton();
+}
+
+function onPlayerStateChange(ev){ updatePlayButton(); }
+function onPlayerError(ev){ console.warn('YT error', ev); const loader = document.getElementById('loader'); if(loader) loader.style.display = 'none'; }
+
+function updatePlayButton(){
+  const btn = document.getElementById('playPause');
+  if(!btn) return;
+  if(!player || typeof player.getPlayerState !== 'function'){ btn.textContent = 'Pause'; return; }
+  const state = player.getPlayerState();
+  btn.textContent = (state === 1 || state === 3) ? 'Pause' : 'Play';
+}
+
+function togglePlayPause(){
+  if(!player || typeof player.getPlayerState !== 'function') return;
+  const s = player.getPlayerState();
+  if(s === 1 || s === 3) player.pauseVideo();
+  else player.playVideo();
+  updatePlayButton();
+}
+
+async function tryPiP(){
+  try{
+    const iframe = document.querySelector('#playerWrap iframe');
+    if(!iframe){
+      alert('PiP is controlled by the browser on this content. Use the player menu or browser controls.');
+      return;
+    }
+    alert('If your browser supports Picture-in-Picture for this iframe, use the browser/player PiP control.');
+  }catch(e){ console.warn(e); }
+}
+
+function toggleFullscreen(){
+  const wrap = document.getElementById('playerWrap');
+  if(!wrap) return;
+  if(document.fullscreenElement) document.exitFullscreen();
+  else wrap.requestFullscreen();
+}
+
+async function fetchMetadataAndFill(id){
+  const titleEl = document.getElementById('title');
+  const thumbEl = document.querySelector('#thumb img');
+  if(!titleEl) return;
+  titleEl.textContent = 'Loading...';
+  try{
+    const url = `https://www.youtube.com/oembed?url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}&format=json`;
+    const resp = await fetch(url);
+    if(!resp.ok) throw new Error('oembed failed');
+    const json = await resp.json();
+    titleEl.textContent = json.title || 'Video';
+    if(json.thumbnail_url && thumbEl) thumbEl.src = json.thumbnail_url;
+  }catch(e){
+    titleEl.textContent = 'Video';
+    if(thumbEl) thumbEl.src = '';
+  }
+}
+
+function onYouTubeIframeAPIReady(){
+  const params = new URLSearchParams(location.search);
+  const vidParam = params.get('v') || params.get('url'); // support both ?v=ID and share_target ?url=
+  if(vidParam){
+    const id = extractId(vidParam);
+    if(id) createPlayer(id);
+  } else if(currentVideoId){
+    createPlayer(currentVideoId);
+  }
+}
+
+// UI wiring
+openBtn.onclick = ()=> {
+  const raw = urlIn.value;
+  const id = extractId(raw);
+  if(!id){ alert('Invalid YouTube URL or id'); return; }
+  createPlayer(id);
+};
+
+playNowBtn.onclick = ()=> {
+  const raw = urlIn.value || prompt('Paste YouTube URL or ID');
+  const id = extractId(raw);
+  if(!id){ alert('Invalid YouTube URL or id'); return; }
+  createPlayer(id);
+};
+
+openInNewBtn.onclick = ()=> {
+  const u = urlIn.value || prompt('Paste YouTube URL or ID');
+  const id = extractId(u);
+  if(!id){ alert('Invalid YouTube URL or id'); return; }
+  window.open(buildEmbedUrl(id), '_blank');
+};
+
+sampleBtn.onclick = ()=> {
+  createPlayer('s0_RCHdRIvo');
+};
+
+bookmarkletBtn.onclick = ()=>{
+  const host = location.origin + location.pathname;
+  const bm = `javascript:(function(){var u=location.href;window.open('${host}?v='+encodeURIComponent((u.indexOf('youtu')>-1)?u:'') );})();`;
+  prompt('Copy this bookmarklet and add as a browser bookmark URL. When on a YouTube page, click it to open in PurePlay:', bm);
+};
+
+pasteBtn.onclick = async ()=>{
+  try{
+    const text = await navigator.clipboard.readText();
+    if(text){ urlIn.value = text; }
+  }catch(e){
+    alert('Clipboard access not available. Paste manually.');
+  }
+};
+
+// Handle Android Share Target (?url=sharedLink) and ?v param directly
+(function handleShareTargetAndParams(){
+  const params = new URLSearchParams(location.search);
+  const incomingUrl = params.get('url') || params.get('v');
+  if(incomingUrl){
+    const id = extractId(incomingUrl);
+    if(id){
+      // If YT api is ready, create player; else store for callback
+      if(typeof YT !== 'undefined' && YT && YT.Player) createPlayer(id);
+      else currentVideoId = id;
+    }
+  }
+})();
+
+// keyboard shortcuts
+document.addEventListener('keydown', (e)=>{
+  if(e.code === 'Space'){ e.preventDefault(); togglePlayPause(); }
+  if(e.key === 'f' || e.key === 'F') toggleFullscreen();
+  if(e.key === 'p' || e.key === 'P') tryPiP();
+  if(e.key === 'Escape') { if(document.fullscreenElement) document.exitFullscreen(); }
+  if(e.key === 'b' || e.key === 'B') location.href = location.pathname;
+});
+
+// double click to toggle fullscreen
+document.addEventListener('dblclick', ()=>{
+  const wrap = document.getElementById('playerWrap');
+  if(wrap) toggleFullscreen();
+});
+</script>
+
+<script>
+// Register service worker (PWA)
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(()=>{ /* fail silently */ });
+}
+</script>
+</body>
+</html>
